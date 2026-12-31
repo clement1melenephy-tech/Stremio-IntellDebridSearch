@@ -16,8 +16,7 @@ const UNANSWERED = Symbol('unanswered');
 const builder = new addonBuilder(getManifest());
 const build = logger.for('STREAM').at('build');
 const convert = logger.for('CATALOG').at('convert');
-const subLog = logger.for('SUBTITLES').at('fetch');
-
+const subLog = logger.for('STREAM').at('subtitles');
 builder.defineCatalogHandler(async (args) => {
     if (args.id == 'debridsearch' || args.id == 'IntellDebridSearch') {
         if (!(args.config?.DebridProvider && args.config?.DebridApiKey)) {
