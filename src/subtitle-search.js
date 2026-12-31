@@ -8,7 +8,6 @@ const SUBTITLE_PROVIDERS = [
   },
   {
     name: 'SubSense',
-    // Replace with your self-hosted or configured SubSense base URL if needed
     baseUrl: process.env.SUBSENSE_URL || 'https://elfhosted.com',
     supportsKitsu: true,
   },
@@ -34,7 +33,6 @@ const DONGHUA_COUR_MAP = {
 
 /**
  * Extracts clean title and absolute episode number from a Debrid cloud filename.
- * e.g., "[FSP DN] A Record of a Mortal's Journey to Immortality - 206 [1080p].mkv"
  */
 export function parseDebridFilename(filename) {
   if (!filename) return null;
@@ -43,7 +41,6 @@ export function parseDebridFilename(filename) {
     .replace(/\.(mkv|mp4|avi|webm)$/i, '')
     .trim();
 
-  // Matches "- 206", "EP206", "E206", "Episode 206"
   const epMatch = cleanName.match(/(?:-\s*|EP|E|Episode\s*)(\d{1,4})(?!\d|p)/i);
   const absoluteEpisode = epMatch ? parseInt(epMatch[1], 10) : null;
 
@@ -70,9 +67,6 @@ export function translateImdbToKitsuId(id) {
   return `kitsu:${cour.kitsuId}:${absEp - cour.offset}`;
 }
 
-/**
- * Internal helper to query a single Stremio subtitle provider
- */
 async function queryProvider(provider, type, queryId, extraSegment) {
   const url = `${provider.baseUrl}/subtitles/${type}/${encodeURIComponent(queryId)}${extraSegment}.json`;
   try {
@@ -108,20 +102,17 @@ export async function fetchExternalSubtitles(type, id, extra = {}) {
   const extraString = params.toString();
   const extraSegment = extraString ? `/${extraString}` : '';
 
-  const isKitsuOrAnimeId = /^(kitsu|mal|anilist):/i.test(id);
+  const isAnimePrefix = /^(kitsu|mal|anilist):/i.test(id);
   const translatedKitsuId = translateImdbToKitsuId(id);
 
   const requests = [];
 
   for (const provider of SUBTITLE_PROVIDERS) {
-    // 1. Primary lookup using the resolved ID (tt... or kitsu:...)
-    if (isKitsuOrAnimeId && !provider.supportsKitsu) {
-      // Skip OpenSubtitles for raw kitsu/mal/anilist IDs
+    if (isAnimePrefix && !provider.supportsKitsu) {
       continue;
     }
     requests.push(queryProvider(provider, type, id, extraSegment));
 
-    // 2. Secondary PenguPlay / Kitsu cour-translated lookup for multi-cour Donghua
     if (translatedKitsuId && provider.supportsKitsu) {
       requests.push(queryProvider(provider, 'series', translatedKitsuId, extraSegment));
     }
@@ -130,7 +121,6 @@ export async function fetchExternalSubtitles(type, id, extra = {}) {
   const results = await Promise.all(requests);
   const merged = results.flat();
 
-  // Deduplicate identical subtitle URLs across providers
   const seenUrls = new Set();
   return merged.filter((sub) => {
     if (!sub.url || seenUrls.has(sub.url)) return false;
