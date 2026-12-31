@@ -2,7 +2,7 @@ import packageInfo from "../../package.json" with { type: "json" };
 
 const PROVIDER_SHORT_NAMES = {
     'AllDebrid': 'AD',
-    'RealDebrid': 'RD', 
+    'RealDebrid': 'RD',
     'TorBox': 'TB',
     'DebridLink': 'DL',
     'Premiumize': 'PM'
@@ -16,15 +16,15 @@ function getManifest(config = {}) {
     const providerName = config.DebridProvider || '';
     const shortProviderName = getProviderShortName(providerName);
     const dynamicName = providerName ? `Intelligent Debrid Search (${shortProviderName})` : "Intelligent Debrid Search";
-    const dynamicDescription = providerName 
+    const dynamicDescription = providerName
         ? `A smarter Stremio add-on to search downloads and torrents in your Debrid cloud (${providerName}).`
         : packageInfo.description;
-    
-    const idPrefixes = ['tt'];
+
+    const idPrefixes = ['tt', 'kitsu:', 'mal:', 'anilist:'];
     if (config.DebridProvider) {
-        idPrefixes.push(config.DebridProvider.toLowerCase());
+        idPrefixes.push(`${config.DebridProvider.toLowerCase()}:`);
     }
-    
+
     const manifest = {
         id: "community.stremio.intell-debrid-search",
         version: packageInfo.version,
@@ -35,7 +35,7 @@ function getManifest(config = {}) {
         types: [
             "movie",
             "series",
-            'anime',
+            "anime",
             "other"
         ],
         catalogs: getCatalogs(config),
@@ -43,10 +43,14 @@ function getManifest(config = {}) {
         behaviorHints: {
             configurable: true,
             configurationRequired: isConfigurationRequired(config)
+        },
+        stremioAddonsConfig: {
+            issuer: "https://stremio-addons.net",
+            signature: "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..Ctj1eME09X-XiyOXZr753A.9Mcoi4N9S3iPrzorFKSYXy1CtBPchxhBpizzjEr2DXWQ5McpFkybSkuBD62azwSBx0YJzLS109mjYQjgOMxkXMg6EVP1lyQQtpHLfoajJwCD2pBo6okvbt45aKWKP2WT.kf8IPdPoLTm4YpaL6fQaKA"
         }
-    }
+    };
 
-    return manifest
+    return manifest;
 }
 
 function getCatalogs(config) {
@@ -54,7 +58,7 @@ function getCatalogs(config) {
         {
             type: 'other',
             id: 'IntellDebridSearch',
-            name: config && config.DebridProvider 
+            name: config && config.DebridProvider
                 ? `Intelligent Debrid Search - ${config.DebridProvider}`
                 : 'Intelligent Debrid Search',
             extra: [
@@ -62,11 +66,11 @@ function getCatalogs(config) {
                 { "name": "skip", "isRequired": false }
             ]
         }
-    ]
+    ];
 }
 
 function isConfigurationRequired(config) {
-    return !(config && config.DebridProvider)
+    return !(config && config.DebridProvider);
 }
 
-export { getManifest }
+export { getManifest };
