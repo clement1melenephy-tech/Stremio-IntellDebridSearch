@@ -1,27 +1,28 @@
-import { addonBuilder } from "stremio-addon-sdk"
-import StreamProvider from './src/stream-provider.js'
-import { getManifest } from './src/config/manifest.js'
-import { enrichTorrentMeta } from './src/catalog/meta-enricher.js'
+import { addonBuilder } from "stremio-addon-sdk";
+import StreamProvider from './src/stream-provider.js';
+import { getManifest } from './src/config/manifest.js';
+import { enrichTorrentMeta } from './src/catalog/meta-enricher.js';
 import { logger, setLogOutcome } from './src/utils/logger.js';
 import { getProvider, listProviderLibrary } from './src/providers/index.js';
 import { ProviderItemGoneError, isProviderError } from './src/providers/errors.js';
 import { searchProviderLibrary } from './src/search/provider-search.js';
-import { fetchExternalSubtitles } from './src/subtitle-search.js';
+import { fetchExternalSubtitles, parseDebridFilename } from './src/subtitle-search.js';
 
-const CACHE_MAX_AGE = parseInt(process.env.CACHE_MAX_AGE) || 1 * 60 // 1 min
-const STALE_ERROR_AGE = 1 * 24 * 60 * 60 // 1 days
+const CACHE_MAX_AGE = parseInt(process.env.CACHE_MAX_AGE) || 1 * 60; // 1 min
+const STALE_ERROR_AGE = 1 * 24 * 60 * 60; // 1 days
 
-const UNANSWERED = Symbol('unanswered')
+const UNANSWERED = Symbol('unanswered');
 
-const builder = new addonBuilder(getManifest())
-const build = logger.for('STREAM').at('build')
-const convert = logger.for('CATALOG').at('convert')
+const builder = new addonBuilder(getManifest());
+const build = logger.for('STREAM').at('build');
+const convert = logger.for('CATALOG').at('convert');
+const subLog = logger.for('SUBTITLES').at('fetch');
 
 builder.defineCatalogHandler(async (args) => {
     if (args.id == 'debridsearch' || args.id == 'IntellDebridSearch') {
         if (!(args.config?.DebridProvider && args.config?.DebridApiKey)) {
-            setLogOutcome({ code: 'UNCONFIGURED' })
-            return { metas: [] }
+            setLogOutcome({ code: 'UNCONFIGURED' });
+            return { metas: [] };
         }
 
         const providerName = args.config.DebridProvider;
@@ -73,9 +74,9 @@ builder.defineCatalogHandler(async (args) => {
             ...enrichCacheParams()
         };
     } else {
-        throw new Error('Invalid catalog request')
+        throw new Error('Invalid catalog request');
     }
-})
+});
 
 /** `<provider>:<torrentId>` for a catalog item, `:file:<n>` for one of its files. */
 function parseMintedId(id) {
@@ -152,6 +153,60 @@ async function mintedStreams(config, { providerNameLower, torrentId, fileIndex }
     return videos.flatMap(video => video.streams);
 }
 
+/**
+ * Resolves a minted Debrid catalog ID (<provider>:<torrentId>:file:<index>)
+ * into { resolvedType, queryId, filename, videoSize } for external subtitle lookups.
+ */
+async function resolveMintedSubtitleContext(config, minted) {
+    if (!config?.DebridApiKey || !config?.DebridProvider) return null;
+
+    const found = await torrentVideos(config, minted.providerNameLower, minted.torrentId);
+    if (!found || found === UNANSWERED || !found.torrentDetails) return null;
+
+    const { providerName, torrentDetails } = found;
+    const rawFiles = torrentDetails.videos || [];
+    const targetFile = minted.fileIndex !== null ? rawFiles[minted.fileIndex] : rawFiles[0];
+    const filename = targetFile?.fileName || torrentDetails.name || null;
+    const videoSize = targetFile?.size || null;
+
+    const enriched = await enrichTorrentMeta(
+        {
+            id: `${minted.providerNameLower}:${minted.torrentId}`,
+            type: 'other',
+            name: torrentDetails.name || 'Unknown Torrent',
+            videos: []
+        },
+        { providerName, torrentDetails }
+    ).catch(() => null);
+
+    const imdbId = enriched?.imdb_id || enriched?.id?.match(/^tt\d+/)?.[0] || null;
+    const parsed = parseDebridFilename(filename);
+
+    if (imdbId) {
+        if (parsed?.absoluteEpisode) {
+            return {
+                resolvedType: 'series',
+                queryId: `${imdbId}:1:${parsed.absoluteEpisode}`,
+                filename,
+                videoSize
+            };
+        }
+        return {
+            resolvedType: 'movie',
+            queryId: imdbId,
+            filename,
+            videoSize
+        };
+    }
+
+    return {
+        resolvedType: parsed?.absoluteEpisode ? 'series' : 'movie',
+        queryId: filename || `${minted.providerNameLower}:${minted.torrentId}`,
+        filename,
+        videoSize
+    };
+}
+
 builder.defineMetaHandler(async (args) => {
     if (!args.id.includes(':')) {
         return { meta: null };
@@ -187,72 +242,10 @@ builder.defineMetaHandler(async (args) => {
     });
 
     return { meta };
-    
-})
-
-
-// Docs: https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/requests/defineStreamHandler.md
-builder.defineStreamHandler(args => {
-    return new Promise((resolve, reject) => {
-        const minted = parseMintedId(args.id)
-        if (minted) {
-            if (minted.fileIndex !== null) setLogOutcome({ fileIndex: minted.fileIndex })
-            mintedStreams(args.config, minted)
-                .then(streams => resolve({ streams, ...enrichCacheParams() }))
-                .catch(err => reject(err))
-            return
-        }
-
-        if (!args.id.match(/tt\d+/i)) {
-            resolve({ streams: [] })
-            return
-        }
-
-        switch (args.type) {
-            case 'movie':
-                StreamProvider.getMovieStreams(args.config, args.type, args.id)
-                    .then(streams => resolve({ streams, ...enrichCacheParams() }))
-                    .catch(err => reject(err))
-                break
-            case 'series':
-                StreamProvider.getSeriesStreams(args.config, args.type, args.id)
-                    .then(streams => resolve({ streams, ...enrichCacheParams() }))
-                    .catch(err => reject(err))
-                break
-            default:
-                resolve({ streams: [] })
-                break
-        }
-    })
-})
-
-builder.defineSubtitlesHandler(async (args) => {
-    if (!args.id || !args.id.match(/tt\d+/i)) {
-        return { subtitles: [] };
-    }
-
-    try {
-        const subtitles = await fetchExternalSubtitles(args.type, args.id, args.extra || {});
-        return {
-            subtitles,
-            ...enrichCacheParams()
-        };
-    } catch (err) {
-        return { subtitles: [] };
-    }
 });
 
-function enrichCacheParams() {
-    return {
-        cacheMaxAge: CACHE_MAX_AGE,
-        staleError: STALE_ERROR_AGE
-    }
-}
-
-function dropReason(file) {
-    if (!file?.fileName) return 'NO_NAME'
-    if (!file.url) return 'NO_URL'
-    return 'NO_STREAM'
-}
-
-export default builder.getInterface()
+// Docs: https://github.com
+builder.defineStreamHandler(args => {
+    return new Promise((resolve, reject) => {
+        const minted = parseMintedId(args.id);
+        if (minted) {
