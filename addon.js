@@ -252,4 +252,66 @@ builder.defineStreamHandler(args => {
 
         switch (args.type) {
             case 'movie':
-                StreamProvider.getMovieStreams(args.config, args.type, args.id)
+                StreamProvider.getMovieStreams(args.config, args.type, args.id)                    .then(streams => resolve({ streams, ...enrichCacheParams() }))
+                    .catch(err => reject(err));
+                break;
+            case 'series':
+                StreamProvider.getSeriesStreams(args.config, args.type, args.id)
+                    .then(streams => resolve({ streams, ...enrichCacheParams() }))
+                    .catch(err => reject(err));
+                break;
+            default:
+                resolve({ streams: [] });
+                break;
+        }
+    });
+});
+
+builder.defineSubtitlesHandler(async (args) => {
+    const extra = { ...(args.extra || {}) };
+    let targetType = args.type;
+    let targetId = args.id;
+
+    const minted = parseMintedId(args.id);
+    if (minted) {
+        const context = await resolveMintedSubtitleContext(args.config, minted);
+        if (!context) {
+            return { subtitles: [] };
+        }
+        targetType = context.resolvedType;
+        targetId = context.queryId;
+        if (context.filename && !extra.filename) extra.filename = context.filename;
+        if (context.videoSize && !extra.videoSize) extra.videoSize = context.videoSize;
+    } else if (!/^(tt\d+|kitsu:|mal:|anilist:)/i.test(args.id)) {
+        return { subtitles: [] };
+    }
+
+    subLog.debug('Fetching external subtitles', {
+        originalId: args.id,
+        targetType,
+        targetId,
+        filename: extra.filename
+    });
+
+    const subtitles = await fetchExternalSubtitles(targetType, targetId, extra);
+    return {
+        subtitles,
+        ...enrichCacheParams()
+    };
+});
+
+function enrichCacheParams() {
+    return {
+        cacheMaxAge: CACHE_MAX_AGE,
+        staleError: STALE_ERROR_AGE
+    };
+}
+
+function dropReason(file) {
+    if (!file?.fileName) return 'NO_NAME';
+    if (!file.url) return 'NO_URL';
+    return 'NO_STREAM';
+}
+
+export default builder.getInterface();
+
