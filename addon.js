@@ -6,6 +6,7 @@ import { logger, setLogOutcome } from './src/utils/logger.js';
 import { getProvider, listProviderLibrary } from './src/providers/index.js';
 import { ProviderItemGoneError, isProviderError } from './src/providers/errors.js';
 import { searchProviderLibrary } from './src/search/provider-search.js';
+import { fetchExternalSubtitles } from './src/subtitle-search.js';
 
 const CACHE_MAX_AGE = parseInt(process.env.CACHE_MAX_AGE) || 1 * 60 // 1 min
 const STALE_ERROR_AGE = 1 * 24 * 60 * 60 // 1 days
@@ -224,6 +225,22 @@ builder.defineStreamHandler(args => {
         }
     })
 })
+
+builder.defineSubtitlesHandler(async (args) => {
+    if (!args.id || !args.id.match(/tt\d+/i)) {
+        return { subtitles: [] };
+    }
+
+    try {
+        const subtitles = await fetchExternalSubtitles(args.type, args.id, args.extra || {});
+        return {
+            subtitles,
+            ...enrichCacheParams()
+        };
+    } catch (err) {
+        return { subtitles: [] };
+    }
+});
 
 function enrichCacheParams() {
     return {
