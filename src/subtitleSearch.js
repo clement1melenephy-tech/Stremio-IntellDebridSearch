@@ -18,8 +18,14 @@ const SUBTITLE_PROVIDERS = [
 // Optional: Filter languages (use ISO-639-2 3-letter codes like 'eng', 'spa', 'fre', or leave empty [] for all)
 const ALLOWED_LANGUAGES = ['eng'];
 
-async function fetchExternalSubtitles(type, id, extra = '') {
-  const extraSegment = extra ? `/${extra}` : '';
+export async function fetchExternalSubtitles(type, id, extra = {}) {
+  const params = new URLSearchParams();
+  if (extra.filename) params.set('filename', extra.filename);
+  if (extra.videoSize) params.set('videoSize', String(extra.videoSize));
+  if (extra.videoHash) params.set('videoHash', extra.videoHash);
+
+  const extraString = params.toString();
+  const extraSegment = extraString ? `/${extraString}` : '';
 
   const requests = SUBTITLE_PROVIDERS.map(async (provider) => {
     const url = `${provider.baseUrl}/subtitles/${type}/${id}${extraSegment}.json`;
@@ -47,5 +53,3 @@ async function fetchExternalSubtitles(type, id, extra = '') {
   const results = await Promise.all(requests);
   return results.flat();
 }
-
-module.exports = { fetchExternalSubtitles };
