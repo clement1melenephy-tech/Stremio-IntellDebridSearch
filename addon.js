@@ -8,8 +8,8 @@ import { ProviderItemGoneError, isProviderError } from './src/providers/errors.j
 import { searchProviderLibrary } from './src/search/provider-search.js';
 import { fetchExternalSubtitles, parseDebridFilename } from './src/subtitle-search.js';
 
-const CACHE_MAX_AGE = parseInt(process.env.CACHE_MAX_AGE) || 1 * 60; // 1 min
-const STALE_ERROR_AGE = 1 * 24 * 60 * 60; // 1 days
+const CACHE_MAX_AGE = parseInt(process.env.CACHE_MAX_AGE) || 1 * 60;
+const STALE_ERROR_AGE = 1 * 24 * 60 * 60;
 
 const UNANSWERED = Symbol('unanswered');
 
@@ -32,7 +32,6 @@ builder.defineCatalogHandler(async (args) => {
         let torrents = [];
 
         try {
-            // Search catalog request
             if (args.extra.search) {
                 const { coordinateSearch } = await import('./src/search/coordinator.js');
                 const { getApiConfig } = await import('./src/config/configuration.js');
@@ -54,7 +53,6 @@ builder.defineCatalogHandler(async (args) => {
                     convert.debug('Converting items', { mode: 'basic', items: torrents.length });
                 }
             } else {
-                // Standard catalog request
                 if (args.config.ShowCatalog) {
                     torrents = await listProviderLibrary(providerName, args.config.DebridApiKey);
                     convert.debug('Converting items', { mode: 'browse', items: torrents.length });
@@ -78,7 +76,6 @@ builder.defineCatalogHandler(async (args) => {
     }
 });
 
-/** `<provider>:<torrentId>` for a catalog item, `:file:<n>` for one of its files. */
 function parseMintedId(id) {
     const [providerNameLower, torrentId, marker, index, ...rest] = String(id).split(':');
     if (!providerNameLower || !torrentId || rest.length) return null;
@@ -87,9 +84,6 @@ function parseMintedId(id) {
     return { providerNameLower, torrentId, fileIndex: Number(index) };
 }
 
-/**
- * One catalog torrent as the client sees it
- */
 async function torrentVideos(config, providerNameLower, torrentId) {
     const providerName = config.DebridProvider;
     const provider = getProvider(providerName);
@@ -153,10 +147,6 @@ async function mintedStreams(config, { providerNameLower, torrentId, fileIndex }
     return videos.flatMap(video => video.streams);
 }
 
-/**
- * Resolves a minted Debrid catalog ID (<provider>:<torrentId>:file:<index>)
- * into { resolvedType, queryId, filename, videoSize } for external subtitle lookups.
- */
 async function resolveMintedSubtitleContext(config, minted) {
     if (!config?.DebridApiKey || !config?.DebridProvider) return null;
 
@@ -244,8 +234,22 @@ builder.defineMetaHandler(async (args) => {
     return { meta };
 });
 
-// Docs: https://github.com
 builder.defineStreamHandler(args => {
     return new Promise((resolve, reject) => {
         const minted = parseMintedId(args.id);
         if (minted) {
+            if (minted.fileIndex !== null) setLogOutcome({ fileIndex: minted.fileIndex });
+            mintedStreams(args.config, minted)
+                .then(streams => resolve({ streams, ...enrichCacheParams() }))
+                .catch(err => reject(err));
+            return;
+        }
+
+        if (!args.id.match(/tt\d+/i)) {
+            resolve({ streams: [] });
+            return;
+        }
+
+        switch (args.type) {
+            case 'movie':
+                StreamProvider.getMovieStreams(args.config, args.type, args.id)
